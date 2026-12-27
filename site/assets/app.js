@@ -49,6 +49,7 @@ const ICON = {
 /* Overwatch Chronicle — app logic. Data lives in /data/*.json and is refreshed weekly by the bot. */
 function art(key,glow){return `<svg viewBox="0 0 100 100" style="color:#dfe8fb;--glow:${hex(glow)}" aria-hidden="true">${ICON[key]||ICON.hex}</svg>`}
 function monogram(txt,c){const size=String(txt??"").length>2?16:20;txt=esc(txt);c=hex(c);return `<svg viewBox="0 0 48 48" aria-hidden="true"><polygon points="24,2 44,13 44,35 24,46 4,35 4,13" fill="${c}" fill-opacity=".16" stroke="${c}" stroke-width="2"/><text x="24" y="31" text-anchor="middle" font-family="Teko,Barlow Condensed,sans-serif" font-size="${size}" font-weight="600" fill="#eaf1ff">${txt}</text></svg>`}
+function badge(m,c,x){const pic=/^[A-Za-z0-9_]{1,15}$/.test(x||"")?`<img class="av" src="https://unavatar.io/x/${x}?fallback=false" alt="" loading="lazy" referrerpolicy="no-referrer">`:"";return `<span class="badge">${monogram(m,c)}${pic}</span>`}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hex=c=>/^#[0-9a-fA-F]{3,8}$/.test(c)?c:"#9aabc9";
@@ -60,7 +61,7 @@ const PLAY=`<svg viewBox="0 0 10 10"><path d="M2 1 L9 5 L2 9 Z" fill="currentCol
 
 const DATA={};
 const state={view:"lore",era:"all",q:"",tlOnly:false,region:"All"};
-const TABS=[["lore","Lore",""],["esports","Esports","esp"],["t2","Tier 2","t2"],["teams","Teams","teams"],["numbers","Numbers","nums"],["triumvirate","Triumvirate","tri"]];
+const TABS=[["lore","Lore",""],["esports","Esports","esp"],["t2","Tier 2","t2"],["teams","Teams","teams"],["numbers","Numbers","nums"],["people","Timeless","ppl"],["triumvirate","Triumvirate","tri"]];
 
 async function load(){
   const files=["lore","esports","t2","social","teams","metrics","site","meta","alumni","triumvirate"];
@@ -74,13 +75,14 @@ function tabs(){
 }
 function hero(){
   const v=state.view;
-  document.body.className={esports:"esports",t2:"t2",teams:"teamsv",numbers:"numsv",triumvirate:"triv"}[v]||"";
+  document.body.className={esports:"esports",t2:"t2",teams:"teamsv",numbers:"numsv",people:"pplv",triumvirate:"triv"}[v]||"";
   const D=DATA[v==="t2"?"t2":v]||{};
   const H={
    lore:{k:"Mission archive · Story",h:`The world could always use <em>more heroes</em>`,p:"Every major turn of the Overwatch story in order, from the first omniums to the Reign of Talon. Events before 2026 are grouped by era, since Blizzard rarely gives exact dates.",s:[[DATA.lore.items.length,"Events"],[DATA.lore.eras.length,"Eras"],[10,"Heroes in 2026"]]},
    esports:{k:"Mission archive · Competition",h:`Ten years of <em>pro Overwatch</em>`,p:"APEX, the Overwatch League, the World Cup and the Champions Series. Tap Watch to play a match here, or Community to see how people reacted at the time.",s:[[DATA.esports.items.length,"Events"],[DATA.esports.items.filter(i=>i.vods).length,"With VODs"],["401K","Peak · OWWC 2026"]]},
    t2:{k:"Mission archive · Path to Pro",h:`Where the pros <em>come from</em>`,p:"Tier 2 Overwatch, from Open Division and Contenders to FACEIT League and promotion fights. Timeless events are highlighted in violet.",s:[[DATA.t2.items.length,"Events"],[DATA.t2.items.filter(i=>i.tl).length,"Timeless moments"],["S10","FACEIT League now"]]},
    teams:{k:"Mission archive · Rosters",h:`Every team, <em>every era</em>`,p:"OWCS teams, league franchises, tier 2 orgs and national teams, with links to Liquipedia and socials. Every org that competed for a year or more. Tap a tier 2 team to see its alumni and where they play now.",s:[[DATA.teams.length,"Teams"],[DATA.teams.filter(t=>t.tier==="T1").length,"Top flight now"],[DATA.teams.filter(t=>t.tier==="T2").length,"Tier 2"]]},
+   people:{k:"Mission archive · The roster",h:`Everyone who was <em>Timeless</em>`,p:"Every player, coach, manager and creator who wore the name, across Timeless, Timeless Ethereal, Timeless Obsidian and the 2026 return. Tap anyone for their time with the org, what they won there and where to find them now.",s:[[roster().length,"People"],[roster().filter(p=>!p.staff).length,"Players"],[roster().filter(p=>p.staff).length,"Staff"],[roster().filter(p=>p.tier==="T1").length,"In OWCS now"]]},
    triumvirate:{k:"Mission archive · The founders",h:`The <em>triumvirate</em>`,p:DATA.triumvirate.intro,s:[[3,"People"],["2020","Hour Zero begins"],["2026","Timeless returns"]]},
    numbers:{k:"Mission archive · Data",h:`How many are <em>watching & playing</em>`,p:"Viewership for the biggest events and the player base over time. Steam numbers are measured; all-platform numbers are estimates.",s:[[fmt(DATA.metrics.steamPeak.value),"Steam peak"],["~"+fmt(DATA.metrics.allPlatform.concurrentLow)+"–"+fmt(DATA.metrics.allPlatform.concurrentHigh),"Est. concurrent, all platforms"]]}
   }[v];
@@ -106,6 +108,7 @@ function cases(){
   }
   if(v==="teams") h+=teamsView();
   if(v==="numbers") h+=numbersView();
+  if(v==="people") h+=peopleView();
   if(v==="triumvirate") h+=triView();
   $("#case").innerHTML=h;
 }
@@ -123,11 +126,12 @@ function teamsView(){
   const list=DATA.teams.filter(t=>(state.region==="All"||rk(t.region).includes(state.region))&&(!state.tierF||state.tierF==="All"||t.tier===state.tierF));
   return `<section class="case"><div class="tfilter">${TIERS.map(([k,l])=>`<button class="chip" data-tierf="${k}" aria-pressed="${(state.tierF||"All")===k}" style="--c:#ffd36b"><i></i>${l}</button>`).join("")}</div><div class="tfilter">${regions.map(r=>`<button class="chip" data-region="${esc(r)}" aria-pressed="${state.region===r}"><i></i>${esc(r)}</button>`).join("")}</div>
   <div class="tgrid">${list.map(t=>{const n=teamAlumni(t).length;return `<article class="tcard${t.featured?" feat":""}" style="--tc:${hex(t.c)}">
-   <header role="button" tabindex="0" data-spot="${esc(t.id)}" aria-label="Open ${esc(t.name)} spotlight">${monogram(t.m,t.c)}<div><h3>${esc(t.name)}</h3><div class="meta">${esc(t.region)} · <span class="status ${t.tier==="T1"?"active":""}">${esc(t.status)}</span></div></div><span class="chev" aria-hidden="true">›</span></header>
+   <header role="button" tabindex="0" data-spot="${esc(t.id)}" aria-label="Open ${esc(t.name)} spotlight">${badge(t.m,t.c,t.x)}<div><h3>${esc(t.name)}</h3><div class="meta">${esc(t.region)} · <span class="status ${t.tier==="T1"?"active":""}">${esc(t.status)}</span></div></div><span class="chev" aria-hidden="true">›</span></header>
    <p>${esc(t.blurb)}</p>${t.titles&&t.titles.length?`<div class="tags">${t.titles.map(x=>`<span class="tag w">${esc(x)}</span>`).join("")}</div>`:""}
    <div class="actions"><button class="btn play" data-spot="${esc(t.id)}">Spotlight${n?` · ${n} alumni`:""}</button><a class="btn" target="_blank" rel="noopener" href="https://liquipedia.net/overwatch/index.php?search=${encodeURIComponent(t.name)}">Liquipedia ↗</a>${t.x?`<a class="btn" target="_blank" rel="noopener" href="https://x.com/${esc(t.x)}">@${esc(t.x)} ↗</a>`:""}</div></article>`}).join("")}</div></section>`;
 }
-function teamAlumni(t){return ((DATA.alumni&&DATA.alumni.people)||[]).filter(p=>(p.teams||[]).includes(t.id))}
+function shown(p){return !(MEM.profiles.get(p.id)||{}).hidden}
+function teamAlumni(t){return ((DATA.alumni&&DATA.alumni.people)||[]).filter(p=>(p.teams||[]).includes(t.id)&&shown(p))}
 function teamNames(t){const base=[t.name,...(t.aliases||[])];return base.map(n=>n.toLowerCase())}
 function mentions(t,text){const s=" "+String(text).toLowerCase()+" ";return teamNames(t).some(n=>{const i=s.indexOf(n);if(i<0)return false;const a=s[i-1],b=s[i+n.length];return !/[a-z0-9]/.test(a)&&!/[a-z0-9]/.test(b)})}
 function teamEvents(t){
@@ -146,13 +150,13 @@ function openSpot(id){
   if(alum.length)stats.push([alum.length,"Alumni"]);if(t1)stats.push([t1,"Alumni in OWCS now"]);
   const tierName={T1:"Top flight",T2:"Tier 2",National:"National team",Legacy:"League & legacy"}[t.tier]||t.tier;
   const overview=t.overview||t.blurb;
-  let h=`<div class="sp-hero" style="--tc:${hex(t.c)}">${monogram(t.m,t.c)}<div><div class="kicker" style="color:${hex(t.c)}">${esc(tierName)} · ${esc(t.region)}</div><h2 id="sTitle">${esc(t.name)}</h2></div></div>
+  let h=`<div class="sp-hero" style="--tc:${hex(t.c)}">${badge(t.m,t.c,t.x)}<div><div class="kicker" style="color:${hex(t.c)}">${esc(tierName)} · ${esc(t.region)}</div><h2 id="sTitle">${esc(t.name)}</h2></div></div>
   <section class="sp-sec"><h4>Overview</h4><p class="sp-ov">${esc(overview)}</p>
    <div class="stats">${stats.map(([b,s])=>`<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>
    ${t.titles&&t.titles.length?`<div class="tags" style="margin-top:10px">${t.titles.map(x=>`<span class="tag w">${esc(x)}</span>`).join("")}</div>`:""}
    <div class="actions"><a class="btn" target="_blank" rel="noopener" href="https://liquipedia.net/overwatch/index.php?search=${encodeURIComponent(t.name)}">Liquipedia ↗</a>${t.x?`<a class="btn" target="_blank" rel="noopener" href="https://x.com/${esc(t.x)}">@${esc(t.x)} ↗</a>`:""}</div></section>`;
   if(ev.length)h+=`<section class="sp-sec"><h4>On the timeline</h4><ul class="sp-ev">${ev.map(({it,v,won,era})=>`<li style="--ec:${it.tl?"#c9a7ff":hex(era.c)}"><span class="when">${esc(it.when)}</span><b>${esc(it.t)}</b>${won?`<span class="tag w">Champion</span>`:""}${it.score?`<div class="score"><span>${esc(it.score[0])}</span><span class="s">${esc(it.score[1])}</span><span class="lose">${esc(it.score[2])}</span></div>`:""}<p>${esc(it.d)}</p><div class="actions">${it.vods?`<button class="btn play" data-vod="${esc(it.id)}">${PLAY}Watch</button>`:""}${it.community?`<button class="btn talk mood-${esc(it.community.mood)}" data-talk="${esc(it.id)}">${TALK}Community</button>`:""}<button class="btn" data-goto="${esc(v)}|${esc(it.id)}">Open in timeline</button></div></li>`).join("")}</ul></section>`;
-  if(alum.length)h+=`<section class="sp-sec"><h4>Alumni · where they are now</h4><div class="astats"><span><b>${alum.length}</b> alumni</span><span><b>${t1}</b> on OWCS rosters now</span></div><ul class="alist">${alum.map(p=>`<li class="${p.star?"star":""}"><div><b>${esc(p.name)}</b> <span class="status ${p.tier==="T1"?"active":""}">${esc(p.tier)}</span><span class="arole">${esc(p.role)}</span></div><div class="anow">Now: ${esc(p.now)}</div><div class="ahi">${esc(p.hi)}</div>${p.teams[0]===t.id&&p.era?`<div class="aera">With the team: ${esc(p.era)}</div>`:""}<a href="${link(p.url)}" target="_blank" rel="noopener">Source ↗</a></li>`).join("")}</ul></section>`;
+  if(alum.length)h+=`<section class="sp-sec"><h4>Alumni · where they are now</h4><div class="astats"><span><b>${alum.length}</b> alumni</span><span><b>${t1}</b> on OWCS rosters now</span></div><ul class="alist">${alum.filter(p=>p.hi).map(p=>`<li class="${p.star?"star":""}"><div><b>${esc(p.name)}</b> <span class="status ${p.tier==="T1"?"active":""}">${esc(p.tier)}</span><span class="arole">${esc(p.role)}</span></div><div class="anow">Now: ${esc(p.now)}</div><div class="ahi">${esc(p.hi)}</div>${p.teams[0]===t.id&&p.era?`<div class="aera">With the team: ${esc(p.era)}</div>`:""}<a href="${link(p.url)}" target="_blank" rel="noopener">Source ↗</a></li>`).join("")}</ul>${t.id==="timeless"?`<div class="actions"><button class="btn play" data-view="people">Everyone who was Timeless · ${roster().length}</button></div>`:""}</section>`;
   else if(t.tier==="T2")h+=`<section class="sp-sec"><h4>Alumni</h4><p class="aempty">No alumni tracked yet. The weekly bot adds them as it finds them.</p></section>`;
   if(posts.length)h+=`<section class="sp-sec"><h4>On social</h4><div class="feed">${posts.map(s=>`<a class="post${s.hot?" hot":""}" ${s.url?`href="${link(s.url)}" target="_blank" rel="noopener"`:""}><header>${monogram(s.m,s.c)}<div><b>${esc(s.who)}</b><span>${esc(s.h)} · ${esc(s.d)}</span></div><span class="k">${esc(s.k)}</span></header><p>${esc(s.x)}</p>${s.n?`<div class="n">${esc(s.n)}</div>`:""}</a>`).join("")}</div></section>`;
   if(!ev.length&&!alum.length&&!posts.length)h+=`<section class="sp-sec"><p class="aempty">More on this team is coming as the weekly bot researches it.</p></section>`;
@@ -160,6 +164,44 @@ function openSpot(id){
   document.body.style.overflow="hidden";
 }
 function closeSpot(){$("#smodal").hidden=true;document.body.style.overflow=""}
+
+/* ---------- Timeless people ---------- */
+const PURPLE="#c9a7ff";
+function roster(){return ((DATA.alumni&&DATA.alumni.people)||[]).filter(p=>p.stints&&shown(p))}
+function initials(n){return String(n).replace(/[^A-Za-z0-9]/g,"").slice(0,2).toUpperCase()||"TL"}
+function month(d){const m=/^(\d{4})-(\d\d)/.exec(d||"");return m?["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m[2]-1]+" "+m[1]:String(d||"")}
+function span(p){const a=p.stints.map(s=>s.from.slice(0,4)).sort()[0];const open=p.stints.some(s=>!s.to);const b=open?"now":p.stints.map(s=>s.to.slice(0,4)).sort().pop();return a===b?a:`${a}–${b}`}
+function titles(p){return (p.results||[]).filter(r=>r.place==="1st").length}
+function peopleView(){
+  const FILTERS=[["All","Everyone"],["Players","Players"],["Staff","Staff"],["Timeless","Timeless"],["Timeless Ethereal","Ethereal"],["Timeless Obsidian","Obsidian"],["Timeless x Missing","2026 return"]];
+  const f=state.pf||"All";
+  const list=roster().filter(p=>f==="All"||(f==="Players"&&!p.staff)||(f==="Staff"&&p.staff)||p.stints.some(s=>s.team===f));
+  return `<section class="case"><div class="tfilter">${FILTERS.map(([k,l])=>`<button class="chip" data-pf="${esc(k)}" aria-pressed="${f===k}" style="--c:${PURPLE}"><i></i>${esc(l)}</button>`).join("")}</div>
+  <div class="search psearch"><input id="pq" type="search" placeholder="Find someone by name, role or team" aria-label="Find a person"></div>
+  <div class="pgrid">${list.map(p=>{const won=titles(p);return `<article class="pcard${p.star?" star":""}" role="button" tabindex="0" data-person="${esc(p.id)}" data-find="${esc([p.name,p.role,p.now,...p.stints.map(s=>s.team)].join(" ").toLowerCase())}" aria-label="Open ${esc(p.name)}">
+   ${badge(initials(p.name),PURPLE,p.x)}<div class="pmeta"><h3>${esc(p.name)}</h3><div class="meta">${esc(p.role)} · ${esc(span(p))}</div>${p.now?`<div class="pnow">${esc(p.now)}</div>`:""}</div>${won?`<span class="pwins" title="Titles won with the org">${won}×<small>title${won>1?"s":""}</small></span>`:""}</article>`}).join("")}</div>
+  <p class="cnote">Rosters, dates and handles: <a href="${link(DATA.alumni.roster.url)}" target="_blank" rel="noopener">${esc(DATA.alumni.roster.label)}</a>, read ${esc(DATA.alumni.roster.read)}. Profile pictures load from each person's own X account. If this is you and something is wrong or you want it removed, tell Timeless and it comes down.</p></section>`;
+}
+function openPerson(id){
+  const p=roster().find(x=>x.id===id);if(!p)return;
+  const won=titles(p);
+  const stats=[[span(p),"With the org"],[p.stints.length,p.stints.length>1?"Stints":"Stint"]];
+  if(won)stats.push([won,won>1?"Titles":"Title"]);if(p.status)stats.push([p.status,"Status"]);
+  const SOC=[["x","https://x.com/","X · @"],["twitch","https://www.twitch.tv/","Twitch · "],["youtube","https://www.youtube.com/","YouTube · "],["instagram","https://www.instagram.com/","Instagram · "],["tiktok","https://www.tiktok.com/@","TikTok · "]];
+  const socials=SOC.filter(([k])=>p[k]).map(([k,u,l])=>`<a class="btn" target="_blank" rel="noopener" href="${u}${encodeURIComponent(p[k]).replace(/%40/g,"@")}">${esc(l+p[k])} ↗</a>`).join("")+(p.wiki?`<a class="btn" target="_blank" rel="noopener" href="${link(p.wiki)}">Liquipedia ↗</a>`:"");
+  const founder=["chase","th3mfg","doc"].includes(p.id);
+  const said=(MEM.profiles.get(p.id)||{}).bio;const them=MEM.me&&memberOf(p.id);const reach=them&&them.user_id!==MEM.me.user_id?`<button class="btn play" data-message="${esc(them.user_id)}">Message ${esc(p.name)}</button>`:"";
+  let h=`<div class="sp-hero pp-hero" style="--tc:${PURPLE}">${badge(initials(p.name),PURPLE,p.x)}<div><div class="kicker" style="color:${PURPLE}">${esc([p.role,p.country].filter(Boolean).join(" · "))}</div><h2 id="sTitle">${esc(p.name)}</h2>${p.now?`<div class="pnow">Now: ${esc(p.now)}</div>`:""}</div></div>
+  <section class="sp-sec">${p.hi?`<p class="sp-ov">${esc(p.hi)} <a href="${link(p.url)}" target="_blank" rel="noopener">Source ↗</a></p>`:""}
+   <div class="stats">${stats.map(([b,s])=>`<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>
+   ${said?`<p class="sp-ov said">${esc(said)}</p>`:""}
+   ${socials||founder||reach?`<div class="actions">${reach}${socials}${founder?`<button class="btn play" data-view="triumvirate">Their story · Triumvirate</button>`:""}</div>`:""}</section>
+  <section class="sp-sec"><h4>Time at Timeless</h4><ul class="sp-ev">${p.stints.slice().reverse().map(s=>`<li style="--ec:${PURPLE}"><span class="when">${esc(month(s.from))} – ${s.to?esc(month(s.to)):"now"}</span><b>${esc(s.team)}</b>${s.role?`<span class="tag">${esc(s.role)}</span>`:""}${s.next?`<p>Next: ${esc(s.next)}</p>`:""}</li>`).join("")}</ul></section>`;
+  if((p.results||[]).length)h+=`<section class="sp-sec"><h4>${p.staff?"While on staff":"On the roster for"}</h4><ul class="presults">${p.results.map(r=>`<li class="${r.place==="1st"?"won":""}"><b>${esc(r.place)}</b><span>${esc(r.event)}</span><span class="when">${esc(month(r.date))}</span></li>`).join("")}</ul></section>`;
+  if((p.heroes||[]).length)h+=`<section class="sp-sec"><h4>Signature heroes</h4><div class="tags">${p.heroes.map(x=>`<span class="tag">${esc(x)}</span>`).join("")}</div></section>`;
+  $("#sBody").innerHTML=h;const m=$("#smodal");m.hidden=false;m.querySelector(".modal-box").scrollTop=0;$("#sClose").focus();
+  document.body.style.overflow="hidden";
+}
 
 function triView(){
   const T=DATA.triumvirate;
@@ -234,9 +276,10 @@ function timeline(){
 /* ---------- footer ---------- */
 function footer(){
   const S=DATA.site;
-  $("#foot").innerHTML=`<p>A fan archive. Overwatch belongs to Blizzard Entertainment. All artwork here is original, and team names appear as text with original monogram badges. Videos are embedded from YouTube, and posts link to their original source.</p>
+  $("#foot").innerHTML=`<p>A fan archive. Overwatch belongs to Blizzard Entertainment. The artwork here is original. Teams and people appear as text with monogram badges, and where one has an X account its own profile picture loads from there. Videos are embedded from YouTube, and posts link to their original source.</p>
   <div class="credit"><div>Built by <a class="me" href="${link(S.owner.url)}" target="_blank" rel="noopener">${esc(S.owner.name)}</a><div class="updated">Data updated ${esc(DATA.meta.lastUpdated)}${DATA.meta.lastBotRun?` · bot ran ${esc(DATA.meta.lastBotRun)}`:""}</div></div>
-  ${S.buyMeACoffee?`<a class="bmc" href="${link(S.buyMeACoffee)}" target="_blank" rel="noopener">☕ Buy me a coffee</a>`:""}</div>`;
+  ${S.buyMeACoffee?`<a class="bmc" href="${link(S.buyMeACoffee)}" target="_blank" rel="noopener">☕ Buy me a coffee</a>`:""}</div>
+  <blockquote class="epigraph">“All that glisters is not gold.”<cite>William Shakespeare, The Merchant of Venice</cite></blockquote>`;
 }
 
 /* ---------- video modal ---------- */
@@ -264,7 +307,9 @@ function openTalk(id){
 /* ---------- events ---------- */
 function render(){tabs();hero();cases();if(["lore","esports","t2"].includes(state.view))ribbon();timeline();footer();fx.retint()}
 document.addEventListener("click",e=>{
-  const t=e.target.closest("[data-view]");if(t){location.hash=t.dataset.view;return}
+  const t=e.target.closest("[data-view]");if(t){closeSpot();location.hash=t.dataset.view;return}
+  const person=e.target.closest("[data-person]");if(person){openPerson(person.dataset.person);return}
+  const pf=e.target.closest("[data-pf]");if(pf){state.pf=pf.dataset.pf;cases();return}
   const vod=e.target.closest("[data-vod]");if(vod){openVod(vod.dataset.vod);return}
   const yt=e.target.closest("[data-yt]");if(yt){document.querySelectorAll(".vchip").forEach(b=>b.setAttribute("aria-pressed",b===yt));playYt(yt.dataset.yt,+yt.dataset.start);return}
   if(e.target.closest("#mClose")||e.target.id==="modal"){closeVod();return}
@@ -279,8 +324,10 @@ document.addEventListener("click",e=>{
   const tm=e.target.closest("[data-team]");if(tm){const name=tm.dataset.team;location.hash=name.toLowerCase().includes("timeless")?"t2":"esports";setTimeout(()=>{state.q=name.replace(/^Team /,"");$("#q").value=state.q;timeline();window.scrollTo({top:$(".controls").offsetTop-70,behavior:"smooth"})},0);return}
   const c=e.target.closest("[data-era]");if(c){state.era=c.dataset.era;ribbon();timeline()}
 });
-document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches&&e.target.matches("header[data-spot]")){e.preventDefault();e.target.click();return}if(e.key==="Escape"){if(!$("#modal").hidden){closeVod();return}if(!$("#cmodal").hidden){$("#cmodal").hidden=true;return}closeSpot()}});
+document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches&&e.target.matches("header[data-spot],[data-person]")){e.preventDefault();e.target.click();return}if(e.key==="Escape"){if(!$("#modal").hidden){closeVod();return}if(!$("#cmodal").hidden){$("#cmodal").hidden=true;return}closeSpot()}});
 $("#q").addEventListener("input",e=>{state.q=e.target.value;timeline()});
+document.addEventListener("input",e=>{if(e.target.id!=="pq")return;const q=e.target.value.trim().toLowerCase();document.querySelectorAll(".pcard").forEach(c=>{c.hidden=!c.dataset.find.includes(q)})});
+document.addEventListener("error",e=>{if(e.target.classList&&e.target.classList.contains("av"))e.target.remove()},true);
 function route(){const h=location.hash.slice(1);const v=TABS.some(t=>t[0]===h)?h:"lore";if(v!==state.view||!$("#tabs").children.length){state.view=v;state.era="all";state.q="";$("#q").value="";render()}}
 window.addEventListener("hashchange",route);
 
@@ -295,7 +342,90 @@ const fx=(()=>{
     if(!reduce)raf=requestAnimationFrame(frame)}
   function start(){cancelAnimationFrame(raf);size();frame()}
   window.addEventListener("resize",start);
-  return{retint(){tint={triumvirate:["#f99e1a","#c9a7ff"],lore:["#f99e1a","#43c6ff"],t2:["#c9a7ff","#43c6ff"],teams:["#ffd36b","#f99e1a"],numbers:["#5be3a6","#43c6ff"]}[state.view]||["#43c6ff","#ffd36b"];start()}};
+  return{retint(){tint={triumvirate:["#f99e1a","#c9a7ff"],lore:["#f99e1a","#43c6ff"],t2:["#c9a7ff","#43c6ff"],teams:["#ffd36b","#f99e1a"],numbers:["#5be3a6","#43c6ff"],people:["#c9a7ff","#f99e1a"]}[state.view]||["#43c6ff","#ffd36b"];start()}};
 })();
 
-load().then(()=>{route()}).catch(err=>{$("#heroInner").innerHTML=`<h1>Couldn't load data</h1><p class="lede">${esc(err.message)}. If you opened this file directly, serve the folder instead (for example: <code>python3 -m http.server</code> inside <code>site/</code>).</p>`});
+load().then(()=>{route();return membersInit().then(()=>{if(MEM.profiles.size)cases()}).catch(e=>console.error("the members backend did not answer",e))}).catch(err=>{$("#heroInner").innerHTML=`<h1>Couldn't load data</h1><p class="lede">${esc(err.message)}. If you opened this file directly, serve the folder instead (for example: <code>python3 -m http.server</code> inside <code>site/</code>).</p>`});
+
+/* ---------- members: sign in, your own spotlight, messages ---------- */
+const MEM={session:null,me:null,dir:[],profiles:new Map(),email:"",view:"spot",thread:null,note:""};
+const SESSION_KEY="owc-session";
+function backend(){const b=DATA.site&&DATA.site.backend;return b&&/^https?:\/\//.test(b.url||"")&&b.key?b:null}
+function memberOf(rosterId){return MEM.dir.find(m=>m.roster_id===rosterId)}
+function memberName(userId){const m=MEM.dir.find(x=>x.user_id===userId);const p=m&&DATA.alumni.people.find(x=>x.id===m.roster_id);return p?p.name:"A member"}
+function keep(session){MEM.session=session;try{session?localStorage.setItem(SESSION_KEY,JSON.stringify(session)):localStorage.removeItem(SESSION_KEY)}catch(e){console.warn("this browser will not keep you signed in",e)}}
+async function ask(path,{method="GET",body,auth=true,prefer}={}){
+  const b=backend();
+  if(auth&&MEM.session&&MEM.session.expires_at*1000<Date.now()+60000)await renew();
+  const r=await fetch(b.url+path,{method,headers:{apikey:b.key,Authorization:`Bearer ${auth&&MEM.session?MEM.session.access_token:b.key}`,"Content-Type":"application/json",...(prefer?{Prefer:prefer}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+  const text=await r.text();const data=text?JSON.parse(text):null;
+  if(!r.ok)throw new Error((data&&(data.msg||data.message||data.error_description||data.error))||`The server answered ${r.status}`);
+  return data;
+}
+async function renew(){
+  const b=backend();
+  const r=await fetch(b.url+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:b.key,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:MEM.session.refresh_token})});
+  if(!r.ok){keep(null);MEM.me=null;throw new Error("Your sign-in ran out. Sign in again.")}
+  keep(await r.json());
+}
+async function membersInit(){
+  if(!backend())return;
+  const btn=$("#memberBtn");btn.hidden=false;
+  for(const p of await ask("/rest/v1/profile_public?select=roster_id,bio,hidden",{auth:false}))MEM.profiles.set(p.roster_id,p);
+  let saved=null;try{saved=JSON.parse(localStorage.getItem(SESSION_KEY))}catch(e){console.warn("no saved sign-in could be read",e)}
+  if(saved&&saved.refresh_token){MEM.session=saved;await whoAmI()}
+}
+async function whoAmI(){
+  MEM.dir=await ask("/rest/v1/member?select=user_id,roster_id,owner");
+  MEM.me=MEM.dir.find(m=>m.user_id===MEM.session.user.id)||null;
+  $("#memberBtn").textContent=MEM.me?memberName(MEM.me.user_id):"Members";
+}
+function mnote(){return MEM.note?`<p class="mnote" role="status">${esc(MEM.note)}</p>`:""}
+function showMembers(inner,title){
+  $("#sBody").innerHTML=`<div class="sp-hero" style="--tc:${PURPLE}">${monogram("TL",PURPLE)}<div><div class="kicker" style="color:${PURPLE}">Members</div><h2 id="sTitle">${esc(title)}</h2></div></div>${mnote()}${inner}`;
+  const m=$("#smodal");m.hidden=false;document.body.style.overflow="hidden";
+}
+async function openMembers(){
+  if(!MEM.session)return showMembers(`<section class="sp-sec"><p class="sp-ov">For people who were at Timeless. Enter the email address your invite went to and we'll send a six-digit code.</p>
+   <form class="mform" data-m="code"><input name="email" type="email" required autocomplete="email" placeholder="you@example.com" aria-label="Email address" value="${esc(MEM.email)}"><button class="btn play">Send my code</button></form>
+   ${MEM.email?`<form class="mform" data-m="verify"><input name="token" inputmode="numeric" pattern="[0-9]{6}" required autocomplete="one-time-code" placeholder="6-digit code" aria-label="Sign-in code"><button class="btn play">Sign in</button></form>`:""}</section>`,"Sign in");
+  if(!MEM.me)return showMembers(`<section class="sp-sec"><p class="sp-ov">You're signed in, but this account isn't tied to a roster entry yet. Ask whoever invited you to finish setting it up.</p><div class="actions"><button class="btn" data-m="out">Sign out</button></div></section>`,"Almost there");
+  const nav=`<div class="tfilter">${[["spot","My spotlight"],["mail","Messages"]].map(([k,l])=>`<button class="chip" data-mview="${k}" aria-pressed="${MEM.view===k}" style="--c:${PURPLE}"><i></i>${l}</button>`).join("")}<button class="chip" data-m="out"><i></i>Sign out</button></div>`;
+  if(MEM.view==="spot"){
+    const mine=(await ask(`/rest/v1/profile?roster_id=eq.${encodeURIComponent(MEM.me.roster_id)}&select=bio,hidden`))[0]||{bio:"",hidden:false};
+    return showMembers(`${nav}<section class="sp-sec"><h4>In your words</h4><form class="mform col" data-m="profile">
+     <textarea name="bio" maxlength="1200" rows="7" aria-label="Your bio" placeholder="Anything you want on your spotlight: what you did here, what you're doing now.">${esc(mine.bio)}</textarea>
+     <label class="mcheck"><input type="checkbox" name="hidden"${mine.hidden?" checked":""}> Hide my spotlight from the public page</label>
+     <button class="btn play">Save</button></form></section>`,memberName(MEM.me.user_id));
+  }
+  const rows=await ask("/rest/v1/thread_member?select=thread_id,user_id");
+  const others=rows.filter(r=>r.user_id!==MEM.me.user_id);
+  if(!MEM.thread)return showMembers(`${nav}<section class="sp-sec"><h4>Conversations</h4>${others.length?`<ul class="mthreads">${others.map(o=>`<li><button class="btn" data-thread="${esc(o.thread_id)}">${esc(memberName(o.user_id))}</button></li>`).join("")}</ul>`:`<p class="aempty">No conversations yet. Open a member's spotlight in the Timeless tab and press Message.</p>`}</section>`,"Messages");
+  const other=others.find(o=>o.thread_id===MEM.thread);
+  const [msgs,blocks]=await Promise.all([ask(`/rest/v1/message?thread_id=eq.${encodeURIComponent(MEM.thread)}&select=id,sender,body,sent_at&order=sent_at.asc&limit=300`),ask("/rest/v1/block?select=blocked")]);
+  const blocked=other&&blocks.some(b=>b.blocked===other.user_id);
+  showMembers(`${nav}<section class="sp-sec"><h4>${esc(other?memberName(other.user_id):"Conversation")}</h4>
+   <ol class="mlog">${msgs.map(m=>`<li class="${m.sender===MEM.me.user_id?"mine":""}"><p>${esc(m.body)}</p><span class="when">${esc(new Date(m.sent_at).toLocaleString())}${m.sender===MEM.me.user_id?"":` · <button class="mlink" data-report="${esc(m.id)}">Report</button>`}</span></li>`).join("")||`<li class="aempty">Nothing here yet.</li>`}</ol>
+   <form class="mform col" data-m="send"><textarea name="body" maxlength="4000" rows="3" required aria-label="Your message" placeholder="Write a message"></textarea><button class="btn play">Send</button></form>
+   <div class="actions"><button class="btn" data-thread="">All conversations</button>${other?`<button class="btn" data-block="${esc(other.user_id)}" data-on="${blocked}">${blocked?"Unblock":"Block"} ${esc(memberName(other.user_id))}</button>`:""}</div></section>`,"Messages");
+}
+async function memberAction(run){MEM.note="";try{await run()}catch(e){MEM.note=e.message}await openMembers().catch(e=>{MEM.note=e.message;showMembers("","Members")})}
+document.addEventListener("submit",e=>{
+  const f=e.target.closest("form[data-m]");if(!f)return;e.preventDefault();const v=Object.fromEntries(new FormData(f));
+  memberAction({
+    code:async()=>{MEM.email=v.email.trim();await ask("/auth/v1/otp",{method:"POST",auth:false,body:{email:MEM.email,create_user:false}});MEM.note="Check your email for the code."},
+    verify:async()=>{keep(await ask("/auth/v1/verify",{method:"POST",auth:false,body:{type:"email",email:MEM.email,token:v.token.trim()}}));await whoAmI()},
+    profile:async()=>{const row={roster_id:MEM.me.roster_id,bio:v.bio,hidden:v.hidden==="on",updated_at:new Date().toISOString()};await ask("/rest/v1/profile",{method:"POST",prefer:"resolution=merge-duplicates",body:row});MEM.profiles.set(row.roster_id,row);MEM.note="Saved.";cases()},
+    send:async()=>{await ask("/rest/v1/message",{method:"POST",body:{thread_id:MEM.thread,sender:MEM.me.user_id,body:v.body}})},
+  }[f.dataset.m]);
+});
+document.addEventListener("click",e=>{
+  const t=e.target;if(!t.closest)return;
+  if(t.closest("#memberBtn"))return void memberAction(async()=>{});
+  const out=t.closest("[data-m='out']");if(out)return void memberAction(async()=>{keep(null);MEM.me=null;MEM.dir=[];MEM.thread=null;$("#memberBtn").textContent="Members"});
+  const mv=t.closest("[data-mview]");if(mv)return void memberAction(async()=>{MEM.view=mv.dataset.mview;MEM.thread=null});
+  const th=t.closest("[data-thread]");if(th)return void memberAction(async()=>{MEM.view="mail";MEM.thread=th.dataset.thread||null});
+  const to=t.closest("[data-message]");if(to)return void memberAction(async()=>{MEM.thread=await ask("/rest/v1/rpc/start_thread",{method:"POST",body:{recipient:to.dataset.message}});MEM.view="mail"});
+  const rp=t.closest("[data-report]");if(rp)return void memberAction(async()=>{await ask("/rest/v1/report",{method:"POST",body:{message_id:Number(rp.dataset.report),reporter:MEM.me.user_id,reason:"Reported from the conversation"}});MEM.note="Reported to the owners."});
+  const bl=t.closest("[data-block]");if(bl)return void memberAction(async()=>{bl.dataset.on==="true"?await ask(`/rest/v1/block?blocked=eq.${encodeURIComponent(bl.dataset.block)}`,{method:"DELETE"}):await ask("/rest/v1/block",{method:"POST",body:{blocker:MEM.me.user_id,blocked:bl.dataset.block}})});
+});

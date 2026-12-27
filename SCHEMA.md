@@ -1,34 +1,46 @@
-# Data schema
+# Schema
 
-The site has no database. Its data is the JSON files in `site/data/`, which the page
-reads directly. The weekly bot (`bot/update.py`) and the Liquipedia importer
-(`bot/liquipedia.py`) are the only programs that write them, and `bot/validate.py`
-checks them before every deploy.
+Two stores, plus records imported from Liquipedia. The site's facts live in JSON files in this repo;
+what members add lives in a Supabase Postgres database. Neither copies the other.
 
-No other app reads these files. This repo owns every fact in them except the ones
-imported from Liquipedia, which Liquipedia owns (see below).
+## `site/data/*.json` (owner: this repo)
 
-Files the page reads only ever gain fields. Nothing is renamed or dropped.
+Read by the page (`site/assets/app.js`) and written by hand, by `bot/update.py` and by
+`tools/timeless_people.py`. `bot/validate.py` checks them in every workflow.
 
-## Hand-written and bot-maintained files
+| File | Holds |
+| --- | --- |
+| `lore.json`, `esports.json`, `t2.json` | Eras and timeline items, with VODs, viewership and community summaries |
+| `teams.json` | Every team: badge, region, tier, titles, X handle |
+| `alumni.json` | Every person who was at Timeless: `id`, role, stints, placements, public handles. The roster's owner |
+| `social.json` | Notable posts |
+| `metrics.json` | Viewership and player counts |
+| `triumvirate.json` | The three founders' chapters |
+| `site.json` | Owner link, donation link, and `backend`: the Supabase project's address and public key |
+| `meta.json` | When the data last changed |
 
-| File | Holds | Shape |
-|---|---|---|
-| `lore.json` | The story timeline | `eras[]` (`id`, `n`, `name`, `c`, `sub`) and `items[]` (`id`, `e` era id, `when`, `t` title, `d` text, `tags[]`, `ic` icon, `src`, `community`) |
-| `esports.json` | Tier 1 timeline and winner tables | `eras[]`, `items[]` as in lore plus `win`, `score[]`, `vods[]` (`yt`, `label`, `start`), `views` (`peak`, `avg`, `hours`), `up`; `cups[]` (`h` heading, `list[]` of `[year, winner]`) |
-| `t2.json` | Tier 2 timeline | `eras[]`, `items[]` as in esports plus `tl`, `links[]` (`label`, `url`) |
-| `social.json` | Notable posts | list of `id`, `v` (`esports` or `t2`), `who`, `h` handle, `m` monogram, `c` colour, `d`, `x`, `k`, `url`, `exact`, `n`, `hot` |
-| `teams.json` | One record per team | list of `id`, `name`, `m` monogram, `c` colour, `region`, `status`, `tier`, `blurb`, `overview`, `titles[]`, `aliases[]`, `x` (X profile link), `featured` |
-| `alumni.json` | Where Timeless people went | `note`, `people[]` (`name`, `role`, `era`, `now`, `tier`, `hi`, `url`, `star`, `teams[]`) |
-| `triumvirate.json` | The founders | `intro`, `people[]` (`id`, `name`, `handle`, `role`, `c`, `m`, `summary`, `chapters[]` of `when`/`t`/`d`, `links[]`), `sources[]` |
-| `metrics.json` | Player counts and viewership | `note`, `steamMonthly[]`, `steamPeak`, `steamSamples[]`, `allPlatform`, `viewership[]` (`event`, `date`, `peak`, `src`, `approx`) |
-| `site.json` | Owner and repo links | `owner` (`name`, `url`), `buyMeACoffee`, `repo` |
-| `meta.json` | Run stamps | `lastUpdated`, `lastBotRun` |
+## Members database (owner: `supabase/migrations/`)
 
-A `community` object is `mood` (`hype`, `celebration`, `mixed` or `backlash`), `summary`
-and quoted posts. Colours are hex. Every link is `http` or `https`.
+Applied with `supabase db push`. Only the page reads it, through Supabase's API, and every table has
+row-level security. No other app reads these tables.
 
-## Imported from Liquipedia
+| Table | Columns | Used for | Who can read | Who can write |
+| --- | --- | --- | --- | --- |
+| `member` | `user_id` → `auth.users`, `roster_id` (an `id` in `alumni.json`), `owner`, `created_at` | Ties an invited account to one roster entry | Members | The project owner, through `add_member()` in the SQL editor |
+| `profile` | `roster_id`, `bio` (≤ 1200), `hidden`, `updated_at` | What a member adds to their own spotlight, or their choice to hide it | The member whose `roster_id` it is | That member |
+| `profile_public` (view) | `roster_id`, `hidden`, `bio` (empty when hidden), `updated_at` | What the page shows of every profile | Everyone | Nobody |
+| `thread` | `id`, `created_at` | A conversation | Its members | `start_thread()` only |
+| `thread_member` | `thread_id`, `user_id` | Who is in a conversation | Its members | `start_thread()` only |
+| `message` | `id`, `thread_id`, `sender`, `body` (1–4000), `sent_at` | What members write to each other | The conversation's members | A member of the conversation, as themselves, unless either side has blocked the other |
+| `block` | `blocker`, `blocked` | A member refusing messages from another | The blocker | The blocker |
+| `report` | `id`, `message_id`, `reporter`, `reason`, `created_at` | A message flagged for the owners | Members with `owner` | A member who can read that message |
+
+Facts the database does not hold: names, roles, handles and stints stay in `alumni.json`. `profile.hidden`
+keeps a person off the page; taking them out of `alumni.json` is still a change to this repo.
+
+Email addresses live only in Supabase's own `auth.users`. No table here copies them.
+
+## `bot/out/liquipedia/*.json` (owner: Liquipedia)
 
 Liquipedia owns these facts. The importer reads them through Liquipedia's API and
 writes its output to `bot/out/liquipedia/`, which is not committed. Each record
