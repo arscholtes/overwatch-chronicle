@@ -134,6 +134,12 @@ test("the owners tab is called Owners and headed by the org", async () => {
   assert.ok(!/triumvirate<|>Triumvirate/.test(html), "the page still calls the owners a triumvirate");
 });
 
+test("a founder's button names the Owners tab it opens", async () => {
+  const buttons = (await renderEverything(shippedData())).match(/class="btn play" data-view="triumvirate">[^<]*</g) ?? [];
+  assert.ok(buttons.length > 0, "no founder's page offers the owners tab");
+  for (const button of buttons) assert.equal(button, 'class="btn play" data-view="triumvirate">Their story · Owners<');
+});
+
 test("an owner's card is a name, a job and a summary, with no career timeline", async () => {
   const data = shippedData();
   const html = await renderEverything(data);
