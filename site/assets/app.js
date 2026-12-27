@@ -195,7 +195,7 @@ function openPerson(id){
   <section class="sp-sec">${p.hi?`<p class="sp-ov">${esc(p.hi)} <a href="${link(p.url)}" target="_blank" rel="noopener">Source ↗</a></p>`:""}
    <div class="stats">${stats.map(([b,s])=>`<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>
    ${said?`<p class="sp-ov said">${esc(said)}</p>`:""}
-   ${socials||founder||reach?`<div class="actions">${reach}${socials}${founder?`<button class="btn play" data-view="triumvirate">Their story · Triumvirate</button>`:""}</div>`:""}</section>
+   ${socials||founder||reach?`<div class="actions">${reach}${socials}${founder?`<button class="btn play" data-view="triumvirate">Their story · ${esc(TABS.find((t)=>t[0]==="triumvirate")[1])}</button>`:""}</div>`:""}</section>
   <section class="sp-sec"><h4>Time at Timeless</h4><ul class="sp-ev">${p.stints.slice().reverse().map(s=>`<li style="--ec:${PURPLE}"><span class="when">${esc(month(s.from))} – ${s.to?esc(month(s.to)):"now"}</span><b>${esc(s.team)}</b>${s.role?`<span class="tag">${esc(s.role)}</span>`:""}${s.next?`<p>Next: ${esc(s.next)}</p>`:""}</li>`).join("")}</ul></section>`;
   if((p.results||[]).length)h+=`<section class="sp-sec"><h4>${p.staff?"While on staff":"On the roster for"}</h4><ul class="presults">${p.results.map(r=>`<li class="${r.place==="1st"?"won":""}"><b>${esc(r.place)}</b><span>${esc(r.event)}</span><span class="when">${esc(month(r.date))}</span></li>`).join("")}</ul></section>`;
   if((p.heroes||[]).length)h+=`<section class="sp-sec"><h4>Signature heroes</h4><div class="tags">${p.heroes.map(x=>`<span class="tag">${esc(x)}</span>`).join("")}</div></section>`;
