@@ -12,12 +12,15 @@ What it does each run:
      that doesn't check out, de-duplicates, and writes the JSON data files.
   5. Writes bot/out/summary.md, which the GitHub workflow uses as the PR description.
 
+If the search for new events fails, the run fails and writes nothing, so the next good run covers the gap. If only the
+backfill fails, the new events are kept and the summary opens with what went wrong.
+
 Environment:
   ANTHROPIC_API_KEY   required
   CLAUDE_MODEL        optional, default "claude-sonnet-5-5"
   WEB_SEARCH_TOOL     optional, default "web_search_20250305"
   BACKFILL_COUNT      optional, default 6  (older events to research community talk for)
-  DRY_RUN=1           optional, don't call Claude; only sample Steam and validate
+  DRY_RUN=1           optional, don't call Claude; only sample Steam and validate. The dates of the last run stay put
 """
 from __future__ import annotations
 
@@ -51,6 +54,10 @@ MOODS = {"hype", "celebration", "mixed", "backlash"}
 COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}")
 MONOGRAM = re.compile(r"[A-Za-z0-9]{1,4}")
 log: list[str] = []
+
+
+class SearchFailed(Exception):
+    """Claude could not be asked, or its answer could not be read."""
 
 
 def load(name):
@@ -104,8 +111,8 @@ def sample_steam(metrics):
         r = requests.get("https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/",
                          params={"appid": STEAM_APPID}, headers=UA, timeout=15)
         ccu = r.json()["response"]["player_count"]
-    except Exception as e:  # noqa: BLE001
-        log.append(f"- Steam sample failed: {e}")
+    except (requests.RequestException, ValueError, KeyError) as e:  # no answer, not JSON, or no count in it
+        log.append(f"- Steam sample failed: {e!r}")
         return
     samples = metrics.setdefault("steamSamples", [])
     samples = [s for s in samples if s["date"] != TODAY]
@@ -124,15 +131,21 @@ def ask_claude(prompt: str, max_searches: int = 25) -> dict:
     tools = [{"type": SEARCH_TOOL, "name": "web_search", "max_uses": max_searches}]
     text = ""
     for _ in range(6):  # allow pause_turn continuations for long research
-        resp = client.messages.create(model=MODEL, max_tokens=16000, tools=tools, messages=msgs)
+        try:
+            resp = client.messages.create(model=MODEL, max_tokens=16000, tools=tools, messages=msgs)
+        except anthropic.APIError as e:
+            raise SearchFailed(f"Claude refused or did not answer: {e}") from e
         text += "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         if resp.stop_reason != "pause_turn":
             break
         msgs = msgs + [{"role": "assistant", "content": resp.content}]
     m = re.search(r"```json\s*(\{.*?\})\s*```", text, re.S) or re.search(r"(\{.*\})", text, re.S)
     if not m:
-        raise ValueError("Claude did not return JSON")
-    return json.loads(m.group(1))
+        raise SearchFailed("Claude's answer held no JSON")
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError as e:
+        raise SearchFailed(f"Claude's answer held JSON that does not parse: {e}") from e
 
 
 RULES = """
@@ -275,7 +288,7 @@ def known_titles(*datasets):
     return {slug(i["t"]) for d in datasets for i in d["items"]}
 
 
-def merge(result, lore, esp, t2, social, teams, metrics):
+def merge(result, lore, esp, t2, social, teams, metrics, alum):
     seen = known_titles(lore, esp, t2)
     added = {"lore": 0, "esports": 0, "t2": 0}
     for tab, D in (("lore", lore), ("esports", esp), ("t2", t2)):
@@ -340,7 +353,6 @@ def merge(result, lore, esp, t2, social, teams, metrics):
             teams.append({k: t[k] for k in ("id","name","m","c","region","status","tier","blurb","overview","aliases","titles","x") if t.get(k) not in (None, "")})
             log.append(f'- team added: {t["name"]}')
     # alumni updates
-    alum = json.loads((DATA / "alumni.json").read_text())
     for a in result.get("alumni") or []:
         cur = next((p for p in alum["people"] if p["name"].lower() == (a.get("name") or "").lower()), None)
         if cur and a.get("url") and url_ok(a["url"]):
@@ -348,7 +360,6 @@ def merge(result, lore, esp, t2, social, teams, metrics):
                 if a.get(k):
                     cur[k] = a[k]
             log.append(f'- alumni: {cur["name"]} → {cur["now"]}')
-    (DATA / "alumni.json").write_text(json.dumps(alum, indent=1, ensure_ascii=False) + "\n")
     # viewership chart
     vk = {v["event"] for v in metrics["viewership"]}
     for v in result.get("viewership") or []:
@@ -380,29 +391,27 @@ def backfill(lore, esp, t2):
 # ---------------------------------------------------------------- main
 def main():
     lore, esp, t2 = load("lore"), load("esports"), load("t2")
-    social, teams, metrics, meta = load("social"), load("teams"), load("metrics"), load("meta")
+    social, teams, metrics, meta, alum = load("social"), load("teams"), load("metrics"), load("meta"), load("alumni")
     log.append(f"## Overwatch Chronicle weekly update · {TODAY}\n")
     sample_steam(metrics)
 
     if not DRY:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             sys.exit("ANTHROPIC_API_KEY is not set (add it as a repository secret).")
-        try:
-            result = ask_claude(build_new_prompt(lore, esp, t2, social, teams, meta))
-            added = merge(result, lore, esp, t2, social, teams, metrics)
-            log.append(f"\nNew: {added['lore']} lore · {added['esports']} esports · {added['t2']} tier 2")
-            if result.get("notes"):
-                log.append(f"\n> Research notes: {result['notes']}")
-        except Exception as e:  # noqa: BLE001
-            log.append(f"- ⚠️ new-events research failed: {e}")
+        result = ask_claude(build_new_prompt(lore, esp, t2, social, teams, meta))
+        added = merge(result, lore, esp, t2, social, teams, metrics, alum)
+        log.append(f"\nNew: {added['lore']} lore · {added['esports']} esports · {added['t2']} tier 2")
+        if result.get("notes"):
+            log.append(f"\n> Research notes: {result['notes']}")
         try:
             backfill(lore, esp, t2)
-        except Exception as e:  # noqa: BLE001
-            log.append(f"- ⚠️ community backfill failed: {e}")
+        except SearchFailed as e:
+            log.insert(0, f"**⚠️ The search for what people said about older events failed.** The new events below are complete, and the older ones are tried again next week. {e}\n")
+        meta["lastBotRun"] = TODAY
+        meta["lastUpdated"] = TODAY
+        save("meta", meta)
 
-    meta["lastBotRun"] = TODAY
-    meta["lastUpdated"] = TODAY
-    for name, obj in (("lore", lore), ("esports", esp), ("t2", t2), ("social", social), ("teams", teams), ("metrics", metrics), ("meta", meta)):
+    for name, obj in (("lore", lore), ("esports", esp), ("t2", t2), ("social", social), ("teams", teams), ("metrics", metrics), ("alumni", alum)):
         save(name, obj)
     log.append("\nEverything above was verified automatically: YouTube IDs via oEmbed, links via HTTP. "
                "X posts can't be fetched by bots, so check those by hand. Read the diff before merging.")
