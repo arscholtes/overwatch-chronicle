@@ -42,7 +42,13 @@
   "date": "2026-02-10",
   "src": "SteamDB"
  },
- "steamSamples": [],
+ "steamSamples": [
+  {
+   "date": "2026-12-28",
+   "ccu": 51160,
+   "utc": "23:21"
+  }
+ ],
  "allPlatform": {
   "concurrentLow": 370000,
   "concurrentHigh": 540000,
