@@ -1,11 +1,14 @@
 """What the bot may write into the data files, and what the validator lets through."""
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bot"))
@@ -24,14 +27,14 @@ class BotTest(unittest.TestCase):
         update.url_ok = lambda url: url.startswith("https://real.example/")
         update.yt_ok = lambda video_id: "A title" if video_id == "aaaaaaaaaaa" else None
         self.addCleanup(self.restore)
-        self.sets = [update.load(n) for n in ("lore", "esports", "t2", "social", "teams", "metrics")]
+        self.sets = [update.load(n) for n in ("lore", "esports", "t2", "social", "teams", "metrics", "alumni")]
 
     def restore(self):
         update.DATA, update.url_ok, update.yt_ok = self.real
 
     def merge(self, result):
         update.merge(result, *self.sets)
-        return dict(zip(("lore", "esports", "t2", "social", "teams", "metrics"), self.sets))
+        return dict(zip(("lore", "esports", "t2", "social", "teams", "metrics", "alumni"), self.sets))
 
     def upcoming(self):
         esports = self.sets[1]
@@ -145,6 +148,104 @@ class Validator(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("number", result.stdout)
 
+
+class Refused(Exception):
+    """What the Claude library raises when it is refused, or cannot get an answer."""
+
+
+class WholeRun(BotTest):
+    """A run from start to finish, with stand-ins for Claude and Steam. `answers` is what Claude says each time it is asked."""
+
+    def setUp(self):
+        super().setUp()
+        self.answers, self.asked = [], 0
+        bot = self
+
+        class Messages:
+            def create(self, **_):
+                bot.asked += 1
+                answer = bot.answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                block = types.SimpleNamespace(type="text", text=answer)
+                return types.SimpleNamespace(content=[block], stop_reason="end_turn")
+
+        library = types.SimpleNamespace(Anthropic=lambda: types.SimpleNamespace(messages=Messages()), APIError=Refused)
+        for patch in (mock.patch.dict(sys.modules, {"anthropic": library}), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "a stand-in"}),
+                      mock.patch.object(update, "OUT", self.dir), mock.patch.object(update, "DRY", False), mock.patch.object(update, "log", []),
+                      mock.patch.object(update, "TODAY", "2099-01-05"), mock.patch.object(update, "sample_steam", lambda metrics: None), mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.before = self.files()
+
+    def files(self):
+        return {f.name: f.read_text() for f in (self.dir / "data").glob("*.json")}
+
+    def event(self):
+        era = self.sets[1]["eras"][0]["id"]
+        return "```json\n" + json.dumps({"esports": [{"era": era, "when": "Now", "t": "Brand New Final", "d": "It happened", "sources": ["https://real.example/s"]}]}) + "\n```"
+
+    def test_a_refused_search_stops_the_run_and_changes_nothing(self):
+        self.answers = [Refused("invalid x-api-key"), Refused("invalid x-api-key")]
+        with self.assertRaisesRegex(update.SearchFailed, "invalid x-api-key"):
+            update.main()
+        self.assertEqual(self.files(), self.before)
+        self.assertFalse((self.dir / "summary.md").exists())
+
+    def test_an_answer_it_cannot_read_stops_the_run_and_changes_nothing(self):
+        for answer in ("Nothing to report this week.", '```json\n{"esports": [}\n```'):
+            with self.subTest(answer), self.assertRaises(update.SearchFailed):
+                self.answers = [answer, answer]
+                update.main()
+            self.assertEqual(self.files(), self.before)
+
+    def test_an_answer_of_the_wrong_shape_stops_the_run_and_changes_nothing(self):
+        self.answers = ['```json\n{"alumni": [{"name": "Nobody"}], "viewership": ["not a row"]}\n```']
+        with self.assertRaises(Exception):
+            update.main()
+        self.assertEqual(self.files(), self.before)
+
+    def test_when_only_the_older_events_fail_the_new_ones_are_kept_and_the_failure_comes_first(self):
+        self.answers = [self.event(), Refused("overloaded")]
+        update.main()
+        self.assertIn("Brand New Final", self.files()["esports.json"])
+        first = (self.dir / "summary.md").read_text().splitlines()[0]
+        self.assertIn("older events", first)
+        self.assertIn("overloaded", first)
+        self.assertEqual(json.loads(self.files()["meta.json"])["lastBotRun"], "2099-01-05")
+
+    def test_a_good_run_moves_the_dates(self):
+        self.answers = [self.event(), '```json\n{"community": {}}\n```']
+        update.main()
+        self.assertEqual(json.loads(self.files()["meta.json"])["lastUpdated"], "2099-01-05")
+
+    def test_a_test_run_asks_nothing_and_leaves_the_dates(self):
+        with mock.patch.object(update, "DRY", True):
+            update.main()
+        self.assertEqual(self.asked, 0)
+        self.assertEqual(self.files()["meta.json"], self.before["meta.json"])
+
+
+class SteamCount(unittest.TestCase):
+    def sample(self, **answer):
+        with mock.patch.object(update, "log", []) as log, mock.patch.object(update.requests, "get", **answer):
+            metrics = {}
+            update.sample_steam(metrics)
+            return metrics, log
+
+    def test_steam_not_answering_is_noted_and_does_not_stop_the_run(self):
+        metrics, log = self.sample(side_effect=update.requests.ConnectionError("no answer"))
+        self.assertEqual(metrics, {})
+        self.assertIn("Steam sample failed", log[0])
+
+    def test_an_answer_without_a_count_is_noted(self):
+        metrics, log = self.sample(return_value=types.SimpleNamespace(json=lambda: {"response": {}}))
+        self.assertEqual(metrics, {})
+        self.assertIn("Steam sample failed", log[0])
+
+    def test_a_mistake_in_our_own_code_is_not_hidden(self):
+        with self.assertRaises(AttributeError):
+            self.sample(return_value=types.SimpleNamespace())
 
 if __name__ == "__main__":
     unittest.main()
