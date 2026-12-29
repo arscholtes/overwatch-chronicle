@@ -41,6 +41,9 @@ Every Monday it:
 4. Checks everything: YouTube IDs against YouTube's oEmbed, links over HTTP, and entries without a real source are dropped. Then it runs `bot/validate.py`.
 5. Opens a pull request with a summary. **You review and merge it**, and the site redeploys.
 
+If the search in step 2 fails, the run turns red, opens no pull request and changes nothing. The next good run looks back over
+the weeks it missed. If only step 3 fails, the pull request still opens, and its first line says so.
+
 Cost: one run usually takes about 20–60 searches, roughly **$0.20–$1** on your Anthropic account.
 
 X blocks bots from reading posts, so the bot keeps only well-formed X status URLs it found in search results. Spot-check those in the PR.
