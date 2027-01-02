@@ -48,7 +48,7 @@ jobs:
           echo "::error::Not promoting $SHA: checks were still running after 30 minutes."
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
